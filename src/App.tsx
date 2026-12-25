@@ -26,6 +26,7 @@ import {
   Layers,
   Music,
   Pause,
+  Maximize2,
 } from "lucide-react";
 
 /**
@@ -929,6 +930,7 @@ function FloatingMusicPlayer() {
   const playerHostRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<any>(null);
   const userPausedRef = useRef(false);
+  const hasStartedRef = useRef(false);
   const blockTimerRef = useRef<number | null>(null);
 
   const clearBlockTimer = () => {
@@ -1049,6 +1051,7 @@ function FloatingMusicPlayer() {
             // PLAYING
             clearBlockTimer();
             userPausedRef.current = false;
+            hasStartedRef.current = true;
             setIsPlaying(true);
             setAutoplayBlocked(false);
           } else if (state === 2) {
@@ -1056,6 +1059,7 @@ function FloatingMusicPlayer() {
             setIsPlaying(false);
           } else if (state === 0) {
             // ENDED
+            hasStartedRef.current = false;
             setIsPlaying(false);
           }
         },
@@ -1093,42 +1097,45 @@ function FloatingMusicPlayer() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [open]);
 
-  // Start playback synchronously inside the user gesture handler
-  const handleEnableMusic = () => {
-    userPausedRef.current = false;
+  // Directly toggle play/pause synchronously inside the user gesture handler
+  const handleTogglePlayback = () => {
     clearBlockTimer();
     const player = playerRef.current;
     if (!player) {
+      // Fallback only if YouTube API never initialized
       setOpen(true);
       return;
     }
+
+    if (isPlaying) {
+      userPausedRef.current = true;
+      try {
+        player.pauseVideo?.();
+      } catch (_) {
+        // Ignore pause errors
+      }
+      setIsPlaying(false);
+      return;
+    }
+
+    userPausedRef.current = false;
     try {
       player.unMute?.();
+      const state = player.getPlayerState?.();
       const currentTime = player.getCurrentTime?.() ?? 0;
-      if (currentTime < 59) {
+      if ((!hasStartedRef.current && currentTime < 59) || state === 0) {
         player.seekTo?.(60, true);
       }
       player.playVideo?.();
       setAutoplayBlocked(false);
     } catch (_) {
-      setOpen(true);
+      setAutoplayBlocked(true);
     }
   };
 
-  const handlePause = () => {
-    userPausedRef.current = true;
-    clearBlockTimer();
-    try {
-      playerRef.current?.pauseVideo?.();
-    } catch (_) {
-      // Ignore pause errors
-    }
-    setIsPlaying(false);
-  };
-
+  // Collapse the expanded YouTube view without interrupting playback or position
   const handleClose = () => {
     setOpen(false);
-    handlePause();
   };
 
   return (
@@ -1166,7 +1173,8 @@ function FloatingMusicPlayer() {
             onClick={handleClose}
             tabIndex={open ? 0 : -1}
             className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-amber-200 bg-white text-amber-950 transition-colors hover:border-amber-600 hover:bg-amber-700 hover:text-white"
-            aria-label="Close music player"
+            aria-label="Close expanded music player"
+            title="Minimize player"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -1184,58 +1192,58 @@ function FloatingMusicPlayer() {
         </div>
       </div>
 
-      {/* Floating pill when card is closed */}
-      {!open &&
-        (autoplayBlocked && !isPlaying ? (
+      {/* Minimal floating music pill (direct play/pause toggle + separate expand icon) */}
+      {!open && (
+        <div className="inline-flex items-center gap-1 rounded-full border border-amber-300/90 bg-[#FFFDF7]/95 p-1 pr-1.5 font-mono text-[11px] font-medium text-amber-950 shadow-[0_10px_30px_-10px_rgba(180,120,10,0.28)] backdrop-blur-md transition-all duration-200 hover:border-amber-500">
           <button
             type="button"
-            onClick={handleEnableMusic}
-            aria-label="Tap to enable music: Time by Hans Zimmer"
-            className="group inline-flex items-center gap-2 rounded-full border border-amber-300/90 bg-[#FFFDF7]/95 px-3.5 py-2 font-mono text-[11px] font-medium text-amber-950 shadow-[0_10px_30px_-10px_rgba(180,120,10,0.28)] backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-600 hover:bg-white sm:px-4"
+            onClick={handleTogglePlayback}
+            aria-pressed={isPlaying}
+            aria-label={
+              autoplayBlocked && !isPlaying
+                ? "Tap to enable music: Time by Hans Zimmer"
+                : isPlaying
+                ? "Pause Time by Hans Zimmer"
+                : "Play Time by Hans Zimmer"
+            }
+            title={
+              autoplayBlocked && !isPlaying
+                ? "Tap to enable music"
+                : isPlaying
+                ? "Pause music"
+                : "Play music"
+            }
+            className="group inline-flex items-center gap-2 rounded-full py-1 pl-1 pr-2 transition-colors hover:text-amber-700"
           >
-            <span className="relative flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-br from-amber-600 to-amber-700 text-white transition-transform duration-200 group-hover:scale-105">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-45" />
-              <Music className="relative h-3 w-3" />
+            <span className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-amber-600 to-amber-700 text-white transition-transform duration-200 group-hover:scale-105">
+              {(autoplayBlocked || isPlaying) && (
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-35" />
+              )}
+              {isPlaying ? (
+                <Pause className="relative h-3 w-3" />
+              ) : (
+                <Music className="relative h-3 w-3" />
+              )}
             </span>
-            <span>Tap to enable music</span>
+            <span className="whitespace-nowrap">
+              {autoplayBlocked && !isPlaying ? "Tap to enable music" : "Time"}
+            </span>
           </button>
-        ) : isPlaying ? (
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/90 bg-[#FFFDF7]/95 py-1.5 pl-3 pr-1.5 font-mono text-[11px] font-medium text-amber-950 shadow-[0_10px_30px_-10px_rgba(180,120,10,0.28)] backdrop-blur-md sm:pl-3.5">
-            <button
-              type="button"
-              onClick={() => setOpen(true)}
-              aria-expanded={open}
-              aria-label="Open music player: Time by Hans Zimmer"
-              className="group inline-flex items-center gap-2 transition-colors hover:text-amber-700"
-            >
-              <span className="relative flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-br from-amber-600 to-amber-700 text-white transition-transform duration-200 group-hover:scale-105">
-                <Music className="h-3 w-3" />
-              </span>
-              <span>Playing · Time</span>
-            </button>
-            <button
-              type="button"
-              onClick={handlePause}
-              aria-label="Pause music"
-              className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-amber-200 bg-white text-amber-950 transition-colors hover:border-amber-600 hover:bg-amber-700 hover:text-white"
-            >
-              <Pause className="h-3 w-3" />
-            </button>
-          </div>
-        ) : (
+
+          <span className="h-4 w-px bg-amber-200/90" aria-hidden="true" />
+
           <button
             type="button"
             onClick={() => setOpen(true)}
             aria-expanded={open}
-            aria-label="Listen to Time by Hans Zimmer"
-            className="group inline-flex items-center gap-2 rounded-full border border-amber-300/90 bg-[#FFFDF7]/95 px-3.5 py-2 font-mono text-[11px] font-medium text-amber-950 shadow-[0_10px_30px_-10px_rgba(180,120,10,0.28)] backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-600 hover:bg-white sm:px-4"
+            aria-label="Open full YouTube player"
+            title="Show YouTube player"
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-amber-900/75 transition-colors hover:bg-amber-100 hover:text-amber-950"
           >
-            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-br from-amber-600 to-amber-700 text-white transition-transform duration-200 group-hover:scale-105">
-              <Music className="h-3 w-3" />
-            </span>
-            <span>Listen to Time</span>
+            <Maximize2 className="h-3 w-3" />
           </button>
-        ))}
+        </div>
+      )}
     </div>
   );
 }
