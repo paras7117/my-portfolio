@@ -25,6 +25,7 @@ import {
   Compass,
   Layers,
   Music,
+  Pause,
 } from "lucide-react";
 
 /**
@@ -915,11 +916,174 @@ function ProjectVisual({ type, liveUrl, title }) {
 
 /**
  * Compact floating music player for Hans Zimmer's "Time" (Inception).
- * Anchored bottom-left so it never overlaps the bottom-right section indicator.
+ * Uses a single persistent YouTube IFrame API player starting at 60s, attempts
+ * autoplay on load, and falls back to a "Tap to enable music" button when
+ * browser autoplay policies block playback.
  */
 function FloatingMusicPlayer() {
   const [open, setOpen] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [apiReady, setApiReady] = useState(false);
 
+  const playerHostRef = useRef<HTMLDivElement | null>(null);
+  const playerRef = useRef<any>(null);
+  const userPausedRef = useRef(false);
+  const blockTimerRef = useRef<number | null>(null);
+
+  const clearBlockTimer = () => {
+    if (blockTimerRef.current !== null) {
+      window.clearTimeout(blockTimerRef.current);
+      blockTimerRef.current = null;
+    }
+  };
+
+  // Load the official YouTube IFrame API script once
+  useEffect(() => {
+    const w = window as any;
+    if (w.YT && typeof w.YT.Player === "function") {
+      setApiReady(true);
+      return;
+    }
+
+    const prevReady = w.onYouTubeIframeAPIReady;
+    w.onYouTubeIframeAPIReady = () => {
+      if (typeof prevReady === "function") prevReady();
+      setApiReady(true);
+    };
+
+    const existing = document.querySelector('script[src="https://www.youtube.com/iframe_api"]');
+    if (!existing) {
+      const script = document.createElement("script");
+      script.src = "https://www.youtube.com/iframe_api";
+      script.async = true;
+      document.head.appendChild(script);
+    }
+
+    // Fallback if the API script is blocked or slow to load
+    const fallbackTimer = window.setTimeout(() => {
+      if (!(w.YT && typeof w.YT.Player === "function")) {
+        setAutoplayBlocked(true);
+      }
+    }, 3500);
+
+    return () => {
+      window.clearTimeout(fallbackTimer);
+    };
+  }, []);
+
+  // Create exactly one persistent YouTube player inside playerHostRef
+  useEffect(() => {
+    if (!apiReady || !playerHostRef.current || playerRef.current) return;
+
+    const w = window as any;
+    if (!(w.YT && typeof w.YT.Player === "function")) return;
+
+    let cancelled = false;
+    const host = playerHostRef.current;
+    host.innerHTML = "";
+    const mountNode = document.createElement("div");
+    mountNode.className = "h-full w-full";
+    host.appendChild(mountNode);
+
+    const playerVars: Record<string, string | number> = {
+      start: 60,
+      autoplay: 1,
+      rel: 0,
+      modestbranding: 1,
+      playsinline: 1,
+      enablejsapi: 1,
+    };
+    if (typeof window !== "undefined" && window.location.origin.startsWith("http")) {
+      playerVars.origin = window.location.origin;
+    }
+
+    const player = new w.YT.Player(mountNode, {
+      host: "https://www.youtube-nocookie.com",
+      videoId: "jgyShFzdB_Q",
+      playerVars,
+      events: {
+        onReady: (event: any) => {
+          if (cancelled) return;
+          const iframe = event.target?.getIframe?.();
+          if (iframe) {
+            iframe.setAttribute(
+              "allow",
+              "autoplay; accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+            );
+            iframe.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
+            iframe.setAttribute("title", "Time by Hans Zimmer (Inception)");
+            iframe.setAttribute("allowfullscreen", "");
+            iframe.className = "h-full w-full";
+          }
+
+          try {
+            const currentTime = event.target.getCurrentTime?.() ?? 0;
+            if (currentTime < 59) {
+              event.target.seekTo?.(60, true);
+            }
+            event.target.playVideo?.();
+          } catch (_) {
+            setAutoplayBlocked(true);
+            return;
+          }
+
+          // Detect whether unmuted autoplay actually started
+          clearBlockTimer();
+          blockTimerRef.current = window.setTimeout(() => {
+            if (cancelled || userPausedRef.current) return;
+            try {
+              const state = event.target.getPlayerState?.();
+              if (state !== 1) {
+                setAutoplayBlocked(true);
+              }
+            } catch (_) {
+              setAutoplayBlocked(true);
+            }
+          }, 1800);
+        },
+        onStateChange: (event: any) => {
+          if (cancelled) return;
+          const state = event.data;
+          if (state === 1) {
+            // PLAYING
+            clearBlockTimer();
+            userPausedRef.current = false;
+            setIsPlaying(true);
+            setAutoplayBlocked(false);
+          } else if (state === 2) {
+            // PAUSED
+            setIsPlaying(false);
+          } else if (state === 0) {
+            // ENDED
+            setIsPlaying(false);
+          }
+        },
+        onError: () => {
+          if (cancelled) return;
+          clearBlockTimer();
+          setIsPlaying(false);
+          setAutoplayBlocked(true);
+        },
+      },
+    });
+
+    playerRef.current = player;
+
+    return () => {
+      cancelled = true;
+      clearBlockTimer();
+      try {
+        playerRef.current?.destroy?.();
+      } catch (_) {
+        // Ignore teardown errors
+      }
+      playerRef.current = null;
+      host.innerHTML = "";
+    };
+  }, [apiReady]);
+
+  // Close compact panel on Escape
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -929,74 +1093,149 @@ function FloatingMusicPlayer() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [open]);
 
+  // Start playback synchronously inside the user gesture handler
+  const handleEnableMusic = () => {
+    userPausedRef.current = false;
+    clearBlockTimer();
+    const player = playerRef.current;
+    if (!player) {
+      setOpen(true);
+      return;
+    }
+    try {
+      player.unMute?.();
+      const currentTime = player.getCurrentTime?.() ?? 0;
+      if (currentTime < 59) {
+        player.seekTo?.(60, true);
+      }
+      player.playVideo?.();
+      setAutoplayBlocked(false);
+    } catch (_) {
+      setOpen(true);
+    }
+  };
+
+  const handlePause = () => {
+    userPausedRef.current = true;
+    clearBlockTimer();
+    try {
+      playerRef.current?.pauseVideo?.();
+    } catch (_) {
+      // Ignore pause errors
+    }
+    setIsPlaying(false);
+  };
+
+  const handleClose = () => {
+    setOpen(false);
+    handlePause();
+  };
+
   return (
     <div className="fixed bottom-4 left-4 z-40 flex flex-col items-start sm:bottom-5 sm:left-5">
-      {open ? (
-        <div
-          role="dialog"
-          aria-modal="false"
-          aria-label="Music player: Time by Hans Zimmer"
-          style={{ animation: "fadeInUp 0.25s ease-out" }}
-          className="w-[calc(100vw-2rem)] max-w-[340px] overflow-hidden rounded-2xl border border-amber-200/90 bg-[#FFFDF7]/95 shadow-[0_20px_50px_-16px_rgba(180,120,10,0.28)] backdrop-blur-md"
-        >
-          {/* Header */}
-          <div className="flex items-center justify-between gap-3 border-b border-amber-200/70 bg-white/80 px-3.5 py-2.5">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-amber-200 bg-gradient-to-br from-amber-50 to-orange-50 text-amber-800">
-                <Music className="h-4 w-4" />
-              </span>
-              <div className="min-w-0">
-                <p className="truncate font-display text-xs font-semibold text-[#291804]">
-                  Time
-                </p>
-                <p className="truncate font-mono text-[10px] text-amber-900/70">
-                  Hans Zimmer · Inception
-                </p>
-              </div>
+      {/* Persistent player card (stays mounted off-screen when closed to avoid duplicate YT players) */}
+      <div
+        role="dialog"
+        aria-modal="false"
+        aria-hidden={!open}
+        aria-label="Music player: Time by Hans Zimmer"
+        style={open ? { animation: "fadeInUp 0.25s ease-out" } : undefined}
+        className={
+          open
+            ? "w-[calc(100vw-2rem)] max-w-[340px] overflow-hidden rounded-2xl border border-amber-200/90 bg-[#FFFDF7]/95 shadow-[0_20px_50px_-16px_rgba(180,120,10,0.28)] backdrop-blur-md"
+            : "pointer-events-none fixed -left-[9999px] top-0 h-[180px] w-[320px] opacity-0"
+        }
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between gap-3 border-b border-amber-200/70 bg-white/80 px-3.5 py-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-amber-200 bg-gradient-to-br from-amber-50 to-orange-50 text-amber-800">
+              <Music className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <p className="truncate font-display text-xs font-semibold text-[#291804]">
+                Time
+              </p>
+              <p className="truncate font-mono text-[10px] text-amber-900/70">
+                Hans Zimmer · Inception
+              </p>
             </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleClose}
+            tabIndex={open ? 0 : -1}
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-amber-200 bg-white text-amber-950 transition-colors hover:border-amber-600 hover:bg-amber-700 hover:text-white"
+            aria-label="Close music player"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {/* Single persistent YouTube IFrame API mount point */}
+        <div className="relative aspect-video w-full bg-[#1C1917]">
+          <div ref={playerHostRef} className="h-full w-full" />
+        </div>
+
+        {/* Subtle footer note */}
+        <div className="flex items-center justify-between border-t border-amber-200/70 bg-white/70 px-3.5 py-2 font-mono text-[10px] text-amber-900/70">
+          <span>Starts at 1:00</span>
+          <span>{isPlaying ? "Now playing" : "Tap play to listen"}</span>
+        </div>
+      </div>
+
+      {/* Floating pill when card is closed */}
+      {!open &&
+        (autoplayBlocked && !isPlaying ? (
+          <button
+            type="button"
+            onClick={handleEnableMusic}
+            aria-label="Tap to enable music: Time by Hans Zimmer"
+            className="group inline-flex items-center gap-2 rounded-full border border-amber-300/90 bg-[#FFFDF7]/95 px-3.5 py-2 font-mono text-[11px] font-medium text-amber-950 shadow-[0_10px_30px_-10px_rgba(180,120,10,0.28)] backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-600 hover:bg-white sm:px-4"
+          >
+            <span className="relative flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-br from-amber-600 to-amber-700 text-white transition-transform duration-200 group-hover:scale-105">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-45" />
+              <Music className="relative h-3 w-3" />
+            </span>
+            <span>Tap to enable music</span>
+          </button>
+        ) : isPlaying ? (
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/90 bg-[#FFFDF7]/95 py-1.5 pl-3 pr-1.5 font-mono text-[11px] font-medium text-amber-950 shadow-[0_10px_30px_-10px_rgba(180,120,10,0.28)] backdrop-blur-md sm:pl-3.5">
             <button
               type="button"
-              onClick={() => setOpen(false)}
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-amber-200 bg-white text-amber-950 transition-colors hover:border-amber-600 hover:bg-amber-700 hover:text-white"
-              aria-label="Close music player"
+              onClick={() => setOpen(true)}
+              aria-expanded={open}
+              aria-label="Open music player: Time by Hans Zimmer"
+              className="group inline-flex items-center gap-2 transition-colors hover:text-amber-700"
             >
-              <X className="h-3.5 w-3.5" />
+              <span className="relative flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-br from-amber-600 to-amber-700 text-white transition-transform duration-200 group-hover:scale-105">
+                <Music className="h-3 w-3" />
+              </span>
+              <span>Playing · Time</span>
+            </button>
+            <button
+              type="button"
+              onClick={handlePause}
+              aria-label="Pause music"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-amber-200 bg-white text-amber-950 transition-colors hover:border-amber-600 hover:bg-amber-700 hover:text-white"
+            >
+              <Pause className="h-3 w-3" />
             </button>
           </div>
-
-          {/* YouTube Embed (no autoplay, starts at 60s) */}
-          <div className="relative aspect-video w-full bg-[#1C1917]">
-            <iframe
-              src="https://www.youtube-nocookie.com/embed/jgyShFzdB_Q?start=60&rel=0&modestbranding=1"
-              title="Time by Hans Zimmer (Inception)"
-              className="h-full w-full"
-              allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-              referrerPolicy="strict-origin-when-cross-origin"
-              allowFullScreen
-              loading="lazy"
-            />
-          </div>
-
-          {/* Subtle footer note */}
-          <div className="flex items-center justify-between border-t border-amber-200/70 bg-white/70 px-3.5 py-2 font-mono text-[10px] text-amber-900/70">
-            <span>Starts at 1:00</span>
-            <span>Press play when ready</span>
-          </div>
-        </div>
-      ) : (
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          aria-expanded={open}
-          aria-label="Listen to Time by Hans Zimmer"
-          className="group inline-flex items-center gap-2 rounded-full border border-amber-300/90 bg-[#FFFDF7]/95 px-3.5 py-2 font-mono text-[11px] font-medium text-amber-950 shadow-[0_10px_30px_-10px_rgba(180,120,10,0.28)] backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-600 hover:bg-white sm:px-4"
-        >
-          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-br from-amber-600 to-amber-700 text-white transition-transform duration-200 group-hover:scale-105">
-            <Music className="h-3 w-3" />
-          </span>
-          <span>Listen to Time</span>
-        </button>
-      )}
+        ) : (
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            aria-expanded={open}
+            aria-label="Listen to Time by Hans Zimmer"
+            className="group inline-flex items-center gap-2 rounded-full border border-amber-300/90 bg-[#FFFDF7]/95 px-3.5 py-2 font-mono text-[11px] font-medium text-amber-950 shadow-[0_10px_30px_-10px_rgba(180,120,10,0.28)] backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-600 hover:bg-white sm:px-4"
+          >
+            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-br from-amber-600 to-amber-700 text-white transition-transform duration-200 group-hover:scale-105">
+              <Music className="h-3 w-3" />
+            </span>
+            <span>Listen to Time</span>
+          </button>
+        ))}
     </div>
   );
 }
