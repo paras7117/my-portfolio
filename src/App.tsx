@@ -24,6 +24,7 @@ import {
   Clock,
   Compass,
   Layers,
+  Music,
 } from "lucide-react";
 
 /**
@@ -909,6 +910,94 @@ function ProjectVisual({ type, liveUrl, title }) {
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * Compact floating music player for Hans Zimmer's "Time" (Inception).
+ * Anchored bottom-left so it never overlaps the bottom-right section indicator.
+ */
+function FloatingMusicPlayer() {
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open]);
+
+  return (
+    <div className="fixed bottom-4 left-4 z-40 flex flex-col items-start sm:bottom-5 sm:left-5">
+      {open ? (
+        <div
+          role="dialog"
+          aria-modal="false"
+          aria-label="Music player: Time by Hans Zimmer"
+          style={{ animation: "fadeInUp 0.25s ease-out" }}
+          className="w-[calc(100vw-2rem)] max-w-[340px] overflow-hidden rounded-2xl border border-amber-200/90 bg-[#FFFDF7]/95 shadow-[0_20px_50px_-16px_rgba(180,120,10,0.28)] backdrop-blur-md"
+        >
+          {/* Header */}
+          <div className="flex items-center justify-between gap-3 border-b border-amber-200/70 bg-white/80 px-3.5 py-2.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-amber-200 bg-gradient-to-br from-amber-50 to-orange-50 text-amber-800">
+                <Music className="h-4 w-4" />
+              </span>
+              <div className="min-w-0">
+                <p className="truncate font-display text-xs font-semibold text-[#291804]">
+                  Time
+                </p>
+                <p className="truncate font-mono text-[10px] text-amber-900/70">
+                  Hans Zimmer · Inception
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-amber-200 bg-white text-amber-950 transition-colors hover:border-amber-600 hover:bg-amber-700 hover:text-white"
+              aria-label="Close music player"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {/* YouTube Embed (no autoplay, starts at 60s) */}
+          <div className="relative aspect-video w-full bg-[#1C1917]">
+            <iframe
+              src="https://www.youtube-nocookie.com/embed/jgyShFzdB_Q?start=60&rel=0&modestbranding=1"
+              title="Time by Hans Zimmer (Inception)"
+              className="h-full w-full"
+              allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              referrerPolicy="strict-origin-when-cross-origin"
+              allowFullScreen
+              loading="lazy"
+            />
+          </div>
+
+          {/* Subtle footer note */}
+          <div className="flex items-center justify-between border-t border-amber-200/70 bg-white/70 px-3.5 py-2 font-mono text-[10px] text-amber-900/70">
+            <span>Starts at 1:00</span>
+            <span>Press play when ready</span>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-expanded={open}
+          aria-label="Listen to Time by Hans Zimmer"
+          className="group inline-flex items-center gap-2 rounded-full border border-amber-300/90 bg-[#FFFDF7]/95 px-3.5 py-2 font-mono text-[11px] font-medium text-amber-950 shadow-[0_10px_30px_-10px_rgba(180,120,10,0.28)] backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-600 hover:bg-white sm:px-4"
+        >
+          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-gradient-to-br from-amber-600 to-amber-700 text-white transition-transform duration-200 group-hover:scale-105">
+            <Music className="h-3 w-3" />
+          </span>
+          <span>Listen to Time</span>
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -2085,6 +2174,9 @@ export default function App() {
         <span>{activeSection.label}</span>
         <span className="floating-scroll-pct ml-1 text-[#9CA3AF] tabular-nums">{scrollPct}%</span>
       </div>
+
+      {/* Floating Music Player */}
+      <FloatingMusicPlayer />
     </div>
   );
 }
